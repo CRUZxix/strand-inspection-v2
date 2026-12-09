@@ -34,14 +34,42 @@ def load_product(name: str = "default") -> Dict:
         raise KeyError(f"Unknown product '{name}'; available: {list(cfg['products'])}") from e
 
 
-def _load_nets(paths: Sequence[str]) -> List[torch.nn.Module]:
-    """Load one or more ResNet18 checkpoints and put them in eval mode."""
-    nets = []
-    for p in paths:
+class _TorchNet:
+    """Torch checkpoint with a numpy-probability interface."""
+
+    def __init__(self, path):
         m = models.resnet18()
         m.fc = torch.nn.Linear(m.fc.in_features, NUM_CLASSES)
-        m.load_state_dict(torch.load(ROOT / p if not Path(p).is_absolute() else p, map_location="cpu"))
-        nets.append(m.eval())
+        m.load_state_dict(torch.load(path, map_location="cpu"))
+        self.net = m.eval()
+
+    def probs(self, x: torch.Tensor) -> np.ndarray:
+        with torch.no_grad():
+            return torch.softmax(self.net(x), 1).numpy()
+
+
+class _OnnxNet:
+    """ONNX checkpoint with the same probability interface (input 'input')."""
+
+    def __init__(self, path):
+        import onnxruntime as ort
+        self.sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+
+    def probs(self, x: torch.Tensor) -> np.ndarray:
+        logits = self.sess.run(None, {"input": x.numpy()})[0]
+        e = np.exp(logits - logits.max(1, keepdims=True))
+        return e / e.sum(1, keepdims=True)
+
+
+def _load_nets(paths: Sequence[str]) -> List:
+    """Load .pt or .onnx checkpoints; both expose probs(tensor) -> (N, 6)."""
+    nets = []
+    for p in paths:
+        path = ROOT / p if not Path(p).is_absolute() else Path(p)
+        if path.suffix.lower() == ".onnx":
+            nets.append(_OnnxNet(path))
+        else:
+            nets.append(_TorchNet(path))
     return nets
 
 
@@ -90,8 +118,7 @@ def inspect_packet_v2(
     if assignments:
         xs = torch.stack([TF(Image.fromarray(make_variants(_crop_image(img, a["bbox"]))["enh"]))
                           for a in assignments])
-        with torch.no_grad():
-            probs = torch.stack([torch.softmax(n(xs), 1) for n in nets]).mean(0).numpy()
+        probs = np.stack([n.probs(xs) for n in nets]).mean(0)
         preds = probs.argmax(1)
         maxprob = probs.max(1)
         margin = np.sort(probs, 1)[:, -1] - np.sort(probs, 1)[:, -2]

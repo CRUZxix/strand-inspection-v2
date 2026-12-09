@@ -240,6 +240,70 @@ The script still works after the previous agent's last edits.
   config and "what is and isn't generalised".
 - py_compile OK; 14/14 unit tests pass.
 - CHECKPOINT: Phase 5/6 complete. STOP for user confirmation; test is CLOSED.
+
+## Final checkpoint (2026-12-09, test closed throughout)
+
+### 1. Commit
+Branch `two-stage-v2`, commit `e9b6608` "Two-stage v2 pipeline: detector, layout,
+corrected v2 classifier, configs, tests and progress notes" (38 files). Committed:
+code, tests, configs/, docs/PROGRESS.md, README, three small label CSVs.
+Excluded by .gitignore: data_build/yolo*, crops_v2, processed_v2, label_audit,
+runs logs, *.pt / *.onnx except the already-tracked `runs/phase4/enh_final/*`.
+Git status clean after commit.
+
+### 2. Deployment consistency
+Decision from OOF CV + val ONLY (no test): deploy the **5-fold ensemble**, not the
+single all-CV checkpoint. Evidence: OOF scores every crop with the fold model that
+never trained on it (FAR 5/129, recall 124/129 at thr 0.70), while the single
+last-epoch checkpoint was trained on all CV folds — including every val fold — so
+no unbiased val evidence exists for it; end-to-end 106/106 with the ensemble leaked
+fold 0 (4 of 5 models trained on it), honest fold-0-only was 105/106.
+- Exported the ensemble: `runs/phase4/det_final/ensemble/fold{0..4}_{fp32,int8}.onnx`
+  (`scripts/26_export_ensemble_onnx.py`), config paths configurable in
+  `configs/products.yaml`; `src/pipeline.py` supports both .pt and .onnx.
+- OOF fp32 vs INT8 (`runs/phase4/det_final/onnx_compare.json`, held-out model per
+  crop): argmax agreement 0.9946, FAR 5/129 for BOTH, recall 124/129 for BOTH,
+  FRR 9/424 for BOTH; max prob diff 0.0784. INT8 did NOT change FAR, so kept INT8
+  for v2 (faster).
+- CPU latency (`latency_v2.json`, real val, 20 reps): single .pt median/p95
+  2173.7/2736.3 ms, ensemble .pt 2674.6/3241.0 ms, deployed ensemble INT8 ONNX
+  3237.5/4381.7 ms. Stage medians for deployed: detect 887 ms, crop/prepare
+  1303 ms, classify 589 ms. **Does NOT fit the live server's per-frame budget**
+  (v1 model stage ~16 ms); v2 is offline/snapshot only on this CPU.
+
+### 3. Packet-level OOF analysis (`packet_level_oof.json`)
+All 67 packets by ground truth: 13 good, 54 defective (dataset is heavily
+defect-enriched). OOF covers 56 CV packets only (test closed): 12 good, 44 defective.
+- Defective packets that would PASS: 0/44, 95% CI (0.0000, 0.0804).
+- Good packets sent to REVIEW: 2/12 = 0.1667, CI (0.0209, 0.4841).
+- Good packets sent to FAIL: 1/12, CI (0.0021, 0.3848).
+- Detector count/layout mismatches on real val (fold-0 model, no test): 1/2 good
+  packets, CI (0.0126, 0.9874) — extremely wide.
+- First-order combined good-packet review estimate: 1-(1-0.1667)(1-0.5)=0.5833;
+  dominated by the tiny good-packet sample. Because production defect prevalence
+  will be much LOWER than this dataset's, good-packet review is the dominant
+  operational cost; the estimate is highly uncertain.
+
+### 4. Wrong crop in fold-0 end-to-end val
+`PKT_20261027_105932_F2C7 R3C1`: true count 2, predicted 3, confidence 0.4745.
+Below the 0.70 threshold => UNCERTAIN, so a defect was NOT passed as GOOD; the
+packet would go to REVIEW, not PASS.
+
+### 5. Known limitations and what is unverified
+- Validated only on real 5x2 packets; other real layouts/counts unverified.
+- Defect classes are sparse: count 1 = 8 crops, count 2 = 30, count 3 = 45 after
+  corrections; per-class recall is noisy.
+- FAR confidence intervals are wide (test ensemble 1/27, 95% CI 0.0009-0.1897);
+  small test set cannot distinguish models.
+- Live PWA and src/live.py untested on a real phone or real video.
+- INT8 matched fp32 FAR/recall/FRR on OOF (argmax agreement 0.9946) but max prob
+  difference 0.0784; monitoring needed on new data.
+- Good-packet REVIEW rate is high and very uncertain (classifier 2/12, detector
+  1/2 on val); a low-prevalence production line may send many good packets to
+  REVIEW.
+- v2 latency 2.2-3.2 s/packet on this CPU: not suitable for live streaming.
+
+- CHECKPOINT: final checkpoint reached; STOP for user confirmation.
 - End-to-end on real val (`runs/phase4/end_to_end_val.json`): 10/11 packets with
   exact component count; 1 count mismatch (110846_420C, known detector miss);
   106/106 matched crops classified correctly. Required a fix to src/layout.py:

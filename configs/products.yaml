@@ -12,9 +12,14 @@ products:
     uncertain_threshold: 0.70      # selected from out-of-fold CV only
     detector_config: configs/detector_infer.yaml
     classifier_variant: enh
+    # Deployed v2 classifier: 5 held-out fold models exported to ONNX.
+    # INT8 is the default: on OOF crops it did NOT change FAR / recall / FRR
+    # versus fp32 (argmax agreement 0.9946), and is faster. Swap to *_fp32.onnx,
+    # the 5 .pt checkpoints, or [runs/phase4/enh_final/model.pt] for comparison;
+    # all formats are supported by src/pipeline.py.
     classifier_checkpoints:
-      - runs/phase4/enh_v2_val0/model.pt
-      - runs/phase4/enh_v2_val1/model.pt
-      - runs/phase4/enh_v2_val2/model.pt
-      - runs/phase4/enh_v2_val3/model.pt
-      - runs/phase4/enh_v2_val4/model.pt
+      - runs/phase4/det_final/ensemble/fold0_int8.onnx
+      - runs/phase4/det_final/ensemble/fold1_int8.onnx
+      - runs/phase4/det_final/ensemble/fold2_int8.onnx
+      - runs/phase4/det_final/ensemble/fold3_int8.onnx
+      - runs/phase4/det_final/ensemble/fold4_int8.onnx
