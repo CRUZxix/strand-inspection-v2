@@ -1,0 +1,20 @@
+# Product-level settings for the two-stage v2 pipeline.
+# The default product reproduces the current 5x2 / 4-strand behaviour.
+# Classifier checkpoints are configurable so the old model can be swapped in for
+# comparison without touching code. Set classifier_checkpoints to
+#   [runs/phase4/enh_final/model.pt]
+# to run the OLD classifier behind the v2 detector/layout path.
+products:
+  default:
+    expected_strand_count: 4
+    expected_component_count: 10
+    expected_layout: "5x2"          # null / omit to skip the layout check
+    uncertain_threshold: 0.70      # selected from out-of-fold CV only
+    detector_config: configs/detector_infer.yaml
+    classifier_variant: enh
+    classifier_checkpoints:
+      - runs/phase4/enh_v2_val0/model.pt
+      - runs/phase4/enh_v2_val1/model.pt
+      - runs/phase4/enh_v2_val2/model.pt
+      - runs/phase4/enh_v2_val3/model.pt
+      - runs/phase4/enh_v2_val4/model.pt

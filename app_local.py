@@ -27,6 +27,8 @@ except Exception as e:
     st.stop()
 
 with st.sidebar:
+    pipeline = st.radio("Pipeline", ["v1 (legacy 5x2)", "v2 (detector + layout)"], index=0,
+                        help="v1 is the default; v2 uses the YOLO detector and inferred grid")
     st.caption(f"Model: {type(nets).__name__} (single batched pass)")
     conf = st.slider("UNCERTAIN below confidence", 0.3, 0.95, 0.6, 0.05,
                      help="Placeholder threshold, not yet tuned.")
@@ -38,6 +40,17 @@ files = st.file_uploader("Packet photo(s)", type=["jpg", "jpeg", "png"], accept_
 
 for f in files:
     st.divider()
+    if pipeline.startswith("v2"):
+        from src.pipeline import inspect_packet_v2, render_v2
+        with st.spinner(f"Inspecting {f.name} (v2)..."):
+            res2 = inspect_packet_v2(Image.open(f))
+        st.caption(f"layout {res2['layout']} | detected {res2['detected_count']} | "
+                   f"verdict {res2['packet_verdict']} | reasons: {', '.join(res2['reasons']) or 'none'}")
+        (st.success if res2["packet_verdict"] == "PASS" else st.error)(f"{f.name}: {res2['packet_verdict']}")
+        st.image(render_v2(res2, Image.open(f)), use_container_width=True)
+        st.dataframe([{k: c[k] for k in ("position", "count", "confidence", "status")}
+                      for c in res2["components"]], use_container_width=True)
+        continue
     with st.spinner(f"Inspecting {f.name}..."):
         out = inspect_packet(Image.open(f), nets, conf)
     st.caption(f"Inference timing (ms): {out['timing_ms']}")

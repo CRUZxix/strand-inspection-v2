@@ -34,4 +34,17 @@ Thumbs.db
 data_build/crops/
 data_build/processed/
 data_build/contact/
+data_build/yolo/
+data_build/yolo_review/
+data_build/yolo_review_proposed/
+data_build/yolo_synth/
+data_build/yolo_train_mix/
+data_build/crops_v2/
+data_build/processed_v2/
+data_build/label_audit/
+*.pt
+!runs/phase4/enh_final/model.pt
+*.onnx
+!runs/phase4/enh_final/model_fp32.onnx
+!runs/phase4/enh_final/model_int8.onnx
 certs/

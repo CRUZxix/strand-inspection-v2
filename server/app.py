@@ -21,6 +21,7 @@ GET /health -> model/engine info.   GET / -> the mobile web app (web/).
 import asyncio
 import io
 import json
+import os
 import struct
 import time
 from pathlib import Path
@@ -43,6 +44,8 @@ _state = {}
 @asynccontextmanager
 async def lifespan(app):
     _state["clf"] = load_classifier()
+    # v1 is the default; set STRAND_PIPELINE=v2 or send {"cmd":"pipeline","value":"v2"}.
+    _state["pipeline"] = os.getenv("STRAND_PIPELINE", "v1")
     yield
 
 
@@ -51,7 +54,8 @@ app = FastAPI(title="Strand inspection", lifespan=lifespan)
 
 @app.get("/health")
 def health():
-    return {"ok": True, "engine": type(_state["clf"]).__name__}
+    return {"ok": True, "engine": type(_state["clf"]).__name__,
+            "pipeline": _state.get("pipeline", "v1")}
 
 
 def decode(data):
@@ -68,8 +72,16 @@ def decode(data):
     return seq, img
 
 
-def snapshot_payload(img, clf):
+def snapshot_payload(img, clf, pipeline="v1"):
     """One-shot inspection of a single frame (full pipeline, no temporal voting)."""
+    if pipeline == "v2":
+        from src.pipeline import inspect_packet_v2
+        r = inspect_packet_v2(img)
+        boxes = [{"id": c["position"], "coords": list(c["bbox"]), "count": c["count"],
+                  "conf": c["confidence"], "status": c["status"]} for c in r["components"]]
+        return {"state": "SNAPSHOT", "packet_verdict": r["packet_verdict"], "boxes": boxes,
+                "hint": f"{r['layout']}; {', '.join(r['reasons']) or 'no flags'}",
+                "blur_var": None, "relocalized": True, "votes": 0}
     try:
         r = inspect_packet(img, clf)
     except ValueError as e:
@@ -86,7 +98,8 @@ def run_frame(inspector, data, snapshot=False):
     t0 = time.perf_counter()
     seq, img = decode(data)
     t1 = time.perf_counter()
-    out = snapshot_payload(img, _state["clf"]) if snapshot else inspector.process(img)
+    out = snapshot_payload(img, _state["clf"], _state.get("pipeline", "v1")) \
+        if snapshot else inspector.process(img)
     out.update(type="snapshot" if snapshot else "result", seq=seq, frame_size=[img.width, img.height],
                decode_ms=round((t1 - t0) * 1000, 1),
                latency_ms=round((time.perf_counter() - t0) * 1000, 1))   # decode + inference
@@ -125,6 +138,13 @@ async def ws_inspect(ws: WebSocket):
                         await ws.send_json({"type": "reset"})
                     elif cmd == "snapshot":
                         slot["snap"] = True            # applies to the next frame processed
+                    elif cmd == "pipeline":
+                        value = json.loads(msg["text"]).get("value")
+                        if value in ("v1", "v2"):
+                            _state["pipeline"] = value
+                            await ws.send_json({"type": "pipeline", "pipeline": value})
+                        else:
+                            await ws.send_json({"type": "error", "error": "pipeline must be v1 or v2"})
                     elif cmd == "ping":
                         await ws.send_json({"type": "pong"})
                     else:

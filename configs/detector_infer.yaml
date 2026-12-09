@@ -1,0 +1,18 @@
+# Chosen detector inference settings — selected on REAL val only.
+# Selection rule: exact-count accuracy, F1 as tiebreak.
+# Sweep: runs/detector/v2_n_final/sweep.log and val_diag/sweep_val.json
+# Tied top configs: conf=0.45, iou in {0.3,0.4,0.5}, agnostic/containment any.
+weights: runs/detector/v2_n_final/best.pt
+imgsz: 640
+conf: 0.45
+nms_iou: 0.5
+agnostic_nms: false
+containment_thr: 0.70
+use_containment: false
+val_selection:
+  exact_count_acc: 0.9091
+  f1: 0.9954
+  precision: 1.0
+  recall: 0.9908
+  pred_boxes: 108
+  gt_boxes: 109

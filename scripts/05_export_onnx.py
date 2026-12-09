@@ -57,6 +57,7 @@ def main():
     ap.add_argument("--model", default="runs/phase4/enh_final/model.pt")
     ap.add_argument("--calib", type=int, default=100)
     ap.add_argument("--parity-split", default="cv", choices=["cv", "test"])
+    ap.add_argument("--v2", action="store_true", help="calibrate/validate on the v2 (corrected) dataset")
     a = ap.parse_args()
 
     import onnxruntime as ort
@@ -73,7 +74,12 @@ def main():
                       opset_version=17, dynamo=False)
     print("exported", fp32)
 
-    df = load_table("enh")
+    if a.v2:
+        from src.dataset import load_table_v2
+        df = load_table_v2("enh")
+        df = df[df.label_uncertain == 0]
+    else:
+        df = load_table("enh")
     cv = df[df.split == "cv"]
     # calibrate on CV crops only (never test)
     calib = crops_array(cv, a.calib, seed=1)

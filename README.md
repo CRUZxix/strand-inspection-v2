@@ -26,6 +26,55 @@ An image-based system that inspects a packet holding **10 components in a 5×2 g
 | Live 1 | Single batched forward pass + ONNX INT8 (`runs/phase4/enh_final/model_int8.onnx`) | Done: model stage ~16 ms for 10 crops |
 | – | UNCERTAIN threshold tuning, per-belt localiser, error analysis | Planned |
 
+## Two-stage v2 pipeline (optional, behind flags)
+
+The legacy pipeline above (grid localiser + ResNet18 + fixed 5×2 matrix) is still
+the **default**. A generalised two-stage path is available alongside it:
+
+1. **Detector** (`scripts/12_train_detector.py`, `configs/detector_infer.yaml`):
+   single-class YOLO26n finds a box around every component, any row/column count
+   or rotation. Chosen inference: `conf=0.45`, `iou=0.5`.
+2. **Layout** (`src/layout.py`): `assign_grid()` infers `(row, col)` from box
+   centres (per-column row clustering, so offset columns work); `src/match_boxes.py`
+   matches boxes to labels by `(row, col)`, never by list order.
+3. **Classifier** (`src/pipeline.py`): the ResNet18 strand-count model runs on
+   each detected crop. Per component: `GOOD` = expected count, `DEFECT` = other
+   count, `UNCERTAIN` = max softmax below the product threshold (0.70, chosen
+   from out-of-fold CV). Packet verdict: `FAIL` if any DEFECT; `REVIEW` if any
+   UNCERTAIN, or if the detected component count or inferred layout differs from
+   the product config. A missed detection can never look like a pass.
+
+Commands:
+
+```powershell
+python scripts/04_predict.py photo.jpg --pipeline v2          # v1 remains default
+python -m streamlit run app_local.py                          # sidebar: v1 / v2 toggle
+$env:STRAND_PIPELINE = "v2"                                   # server opt-in
+python -m uvicorn server.app:app --host 0.0.0.0 --port 8000
+# or per WebSocket connection: {"cmd":"pipeline","value":"v2"}
+```
+
+Product settings live in `configs/products.yaml`: `expected_strand_count`,
+`expected_component_count`, `expected_layout`, `uncertain_threshold`, detector
+config and classifier checkpoints. The checkpoint list is configurable so the
+old classifier (`runs/phase4/enh_final/model.pt`) can be swapped in for
+comparison without code changes.
+
+### What is and isn't generalised
+
+- **Supported by design:** any number of components and any regular layout
+  (1×N, 2×5, 3×3, scattered → REVIEW), rotation, offset columns and backgrounds
+  via the detector + layout assignment, plus product-configurable expected count.
+- **Validated only on 5×2 real photos.** Real-photo generalisation to new layouts
+  and new component counts is **unverified**; rotation/partial-crop/yellow-table
+  results were synthetic stress tests on augmented test images, not real evidence.
+- **New component types need new labelled crops** and a retrained classifier;
+  the system does not recognise new part types automatically.
+- The live PWA and `src/live.py` have never been tested on a real phone or real
+  video (headless Chromium / simulated streams only).
+- Class 0 has no genuine training examples after the label audit; missing
+  components are handled by the component-count check, not the classifier.
+
 ## Dataset
 
 67 packets, 670 labelled component crops (`data_build/dataset.csv`; labels are clean: count 4 ⇔ GOOD).

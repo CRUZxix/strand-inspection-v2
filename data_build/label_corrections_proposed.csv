@@ -1,0 +1,10 @@
+packet,row,col,old_count,proposed_count,reason,split,status
+PKT_20261027_110712_36FC,1,2,0,4,"image review only: crop shows outer rim + 3 inner loops (4 strands), matches count-4 samples; label 0 contradicts image; fold 2",cv,approved
+PKT_20261027_110735_C425,2,2,0,4,"image review only: crop shows outer rim + 3 inner loops (4 strands), matches count-4 samples; label 0 contradicts image; fold 3",cv,approved
+PKT_20261027_110846_420C,5,2,0,4,"image review only: crop shows outer rim + 3 inner loops (4 strands), matches count-4 samples; label 0 contradicts image; fold 1",cv,approved
+PKT_20261027_110908_87B1,5,1,0,4,"image review only: crop shows outer rim + 3 inner loops (4 strands), matches count-4 samples; label 0 contradicts image; fold 5",cv,approved
+PKT_20261027_111055_88F7,1,1,0,4,"image review only: crop shows outer rim + 3 inner loops (4 strands), matches count-4 samples; label 0 contradicts image; FROZEN TEST crop - do not change without explicit confirmation",test,approved
+PKT_20261027_110122_7E44,1,2,1,4,"image review only: crop shows outer rim + 3 inner loops (4 strands), matches count-4 samples; label 1 contradicts image; fold 5",cv,approved
+PKT_20261027_110637_5908,1,1,1,4,"image review only: crop shows outer rim + 3 inner loops (4 strands), matches count-4 samples; label 1 contradicts image; fold 2",cv,approved
+PKT_20261027_130738_FF0E,1,1,2,3,"image review only: crop shows outer rim + 2 inner loops (3 strands), matches count-3 samples; label 2 contradicts image; fold 5",cv,rejected_uncertain
+PKT_20261027_124916_6A5E,3,1,3,4,"image review only: crop shows outer rim + 3 inner loops (4 strands), matches count-4 samples; label 3 contradicts image; fold 5",cv,rejected_uncertain

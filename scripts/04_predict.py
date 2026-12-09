@@ -26,7 +26,24 @@ def main():
     ap.add_argument("--conf", type=float, default=0.6)
     ap.add_argument("--out", default="runs/predictions")
     ap.add_argument("--open", action="store_true", help="open the result image when done")
+    ap.add_argument("--pipeline", choices=["v1", "v2"], default="v1",
+                    help="v1 (default): fixed 5x2 grid + old classifier; v2: detector + layout + v2 classifier")
+    ap.add_argument("--product", default="default", help="product config name for --pipeline v2")
     a = ap.parse_args()
+
+    if a.pipeline == "v2":
+        from src.pipeline import inspect_packet_v2, render_v2
+        im = Image.open(a.image)
+        result = inspect_packet_v2(im, product_name=a.product)
+        print(f"layout={result['layout']} detected={result['detected_count']} "
+              f"verdict={result['packet_verdict']} reasons={result['reasons']}")
+        d = Path(a.out); d.mkdir(parents=True, exist_ok=True)
+        fp = d / f"{Path(a.image).stem}_result_v2.png"
+        render_v2(result, im).save(fp)
+        print(f"PACKET {result['packet_verdict']}   saved: {fp}")
+        if a.open:
+            os.startfile(fp)
+        return
 
     if a.models and all(m.endswith(".pt") for m in a.models):
         clf = TorchClassifier(load_models(a.models))          # explicit .pt model(s): ensemble if >1
