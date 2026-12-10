@@ -362,6 +362,25 @@ packet would go to REVIEW, not PASS.
   generated with training code and was OPTIMISTIC; this editor-style val check is
   the honest evidence.
 - Known limits unchanged: real new layouts unverified; live PWA/phone/video untested.
+
+## New-layout check (4 real photos, qualitative)
+
+Branch `check/new-layouts` @ `2089c03`. Four real photos in
+`images/new_random_oreintations/` (staggered layout, pale background, orange
+belts; no EXIF tag) were run through A v2 auto-orient, B v2 rotation 0, C v1.
+They were NOT added to data_build, labelled, committed, or used for any tuning;
+test set and splits untouched. `configs/products.yaml` unchanged — `expected_layout`
+was overridden to None in memory only. Full report: `docs/NEW_LAYOUT_CHECK.md`;
+annotated images/contact sheet: `runs/layout_eval/new_orientations/`.
+Facts: 10 detections in all 12 runs; auto-orient chose 270° on all four photos
+and flagged all as "orientation ambiguous"; run A boxes are visibly misaligned
+with the belts, run B boxes broadly follow them; v1's fixed grid ignores the
+staggered layout; 6 UNCERTAIN components in run A (classifier confidence
+0.431–0.647); no DEFECT statuses and no detector confidence below 0.6.
+Timing: v2 auto 1.58–1.93 s, v2 rot0 1.36–1.43 s, v1 0.35–0.36 s per photo.
+Four photos prove very little; no accuracy percentages reported; no settings
+changed as a result. This is separate from the earlier optimistic augmented
+rotate_90 stress test.
 - End-to-end on real val (`runs/phase4/end_to_end_val.json`): 10/11 packets with
   exact component count; 1 count mismatch (110846_420C, known detector miss);
   106/106 matched crops classified correctly. Required a fix to src/layout.py:
