@@ -216,7 +216,8 @@ The script still works after the previous agent's last edits.
 - OOF predictions (555 CV crops, each scored by its held-out fold model):
   runs/phase4/det_final/oof_predictions.csv. Threshold analysis
   (`threshold_analysis.json`): conf 0.70 selected (lowest FAR with <=10% crop
-  review): FAR 5/129=0.0388, defect recall 124/129=0.9612, review 33/553=0.0597,
+  review). **Optimistic: selected on the same OOF data used for evaluation.**
+  FAR 5/129=0.0388, defect recall 124/129=0.9612, review 33/553=0.0597,
   FRR 9/424=0.0212. Margin thresholds are much less efficient (need ~0.40 margin
   for the same FAR). Good val packets sent to REVIEW at 0.70: 0/2 (only 2 good
   packets in val — weak estimate).
@@ -263,26 +264,40 @@ fold 0 (4 of 5 models trained on it), honest fold-0-only was 105/106.
   `configs/products.yaml`; `src/pipeline.py` supports both .pt and .onnx.
 - OOF fp32 vs INT8 (`runs/phase4/det_final/onnx_compare.json`, held-out model per
   crop): argmax agreement 0.9946, FAR 5/129 for BOTH, recall 124/129 for BOTH,
-  FRR 9/424 for BOTH; max prob diff 0.0784. INT8 did NOT change FAR, so kept INT8
-  for v2 (faster).
-- CPU latency (`latency_v2.json`, real val, 20 reps): single .pt median/p95
-  2173.7/2736.3 ms, ensemble .pt 2674.6/3241.0 ms, deployed ensemble INT8 ONNX
-  3237.5/4381.7 ms. Stage medians for deployed: detect 887 ms, crop/prepare
-  1303 ms, classify 589 ms. **Does NOT fit the live server's per-frame budget**
-  (v1 model stage ~16 ms); v2 is offline/snapshot only on this CPU.
+  FRR 9/424 for BOTH; max prob diff 0.0784. INT8 does NOT change FAR.
+- CORRECTED performance statement: INT8 is NOT unconditionally faster. Properly
+  benchmarked with warm sessions, 16 intra_op threads and 10-crop batches
+  (`classifier_benchmark.json` + isolated re-runs): torch single 89 ms / ens5
+  455 ms; ONNX fp32 single 43 ms / ens5 3473 ms; ONNX INT8 single 17 ms / ens5
+  2763 ms. The earlier mixed-process measurement (INT8 3238 ms vs .pt 2675 ms)
+  was distorted by thread contention. **Fastest with identical OOF FAR/recall is
+  the torch 5-fold ensemble (455 ms), now the configured v2 default.**
+- OPTIMISED full v2 latency (`latency_optimized.json`, real val, warm ONNX
+  detector, photo downscaled once to max side 1280, crop-only `enhance_rgb`,
+  tensors reused across ensemble): single median/p95 **692.9/782.8 ms**,
+  ensemble **1063.1/1134.1 ms** (was 2174/2736 and 3238/4382 ms). Stage medians:
+  read/resize 57.9, detector 51.6, assign_grid 1.1, crop 0.6, preprocess 487.5,
+  classify single 76.6 / ensemble 361.1 ms. Preprocess (per-crop contrast
+  stretch) is now the bottleneck. **Still does NOT fit the live server's
+  per-frame budget** (v1 model stage ~16 ms); v2 is offline/snapshot only.
 
-### 3. Packet-level OOF analysis (`packet_level_oof.json`)
+### 3. Packet-level OOF analysis — REVISED (`review_rate_reestimate.json`)
 All 67 packets by ground truth: 13 good, 54 defective (dataset is heavily
 defect-enriched). OOF covers 56 CV packets only (test closed): 12 good, 44 defective.
 - Defective packets that would PASS: 0/44, 95% CI (0.0000, 0.0804).
-- Good packets sent to REVIEW: 2/12 = 0.1667, CI (0.0209, 0.4841).
-- Good packets sent to FAIL: 1/12, CI (0.0021, 0.3848).
-- Detector count/layout mismatches on real val (fold-0 model, no test): 1/2 good
-  packets, CI (0.0126, 0.9874) — extremely wide.
-- First-order combined good-packet review estimate: 1-(1-0.1667)(1-0.5)=0.5833;
-  dominated by the tiny good-packet sample. Because production defect prevalence
-  will be much LOWER than this dataset's, good-packet review is the dominant
-  operational cost; the estimate is highly uncertain.
+- (a) Classifier good CV packets with UNCERTAIN: 2/12, CI (0.0209, 0.4841);
+  with DEFECT prediction: 1/12, CI (0.0021, 0.3848); combined REVIEW-or-FAIL:
+  3/12 = 0.25, CI (0.0549, 0.5719).
+- (b) Detector count/layout mismatch on ALL 11 real val packets: 1/11 = 0.0909,
+  CI (0.0023, 0.4128). Already-seen frozen-test aggregate mismatch 2/11 = 0.1818
+  is descriptive only (test closed, no new evaluation).
+- (c) First-order combined good-packet REVIEW-or-FAIL estimate:
+  1-(1-0.25)(1-0.0909) = 0.3182; each part has its own interval above. The
+  0.5833 figure from the previous checkpoint was based on only 2 val good
+  packets and has been REMOVED.
+- Production defect prevalence will be far below this dataset's 54/67, so almost
+  all packets are good and the overall review rate approaches the good-packet
+  rate above; with 12 good CV and 11 val packets it remains very uncertain.
 
 ### 4. Wrong crop in fold-0 end-to-end val
 `PKT_20261027_105932_F2C7 R3C1`: true count 2, predicted 3, confidence 0.4745.
@@ -296,12 +311,15 @@ packet would go to REVIEW, not PASS.
 - FAR confidence intervals are wide (test ensemble 1/27, 95% CI 0.0009-0.1897);
   small test set cannot distinguish models.
 - Live PWA and src/live.py untested on a real phone or real video.
-- INT8 matched fp32 FAR/recall/FRR on OOF (argmax agreement 0.9946) but max prob
-  difference 0.0784; monitoring needed on new data.
-- Good-packet REVIEW rate is high and very uncertain (classifier 2/12, detector
-  1/2 on val); a low-prevalence production line may send many good packets to
-  REVIEW.
-- v2 latency 2.2-3.2 s/packet on this CPU: not suitable for live streaming.
+- The 0.70 UNCERTAIN threshold was selected on the SAME OOF data used for its
+  evaluation, so the reported FAR / review numbers are optimistic.
+- INT8 matched fp32 FAR/recall/FRR on OOF (argmax agreement 0.9946, max prob diff
+  0.0784) but was slower than torch for the ensemble; torch is now the default.
+- Good-packet REVIEW-or-FAIL estimate 0.3182 (classifier 3/12 CV, detector 1/11
+  val) is highly uncertain; a low-prevalence production line may send many good
+  packets to REVIEW.
+- Optimised v2 latency is 0.69 s (single) / 1.06 s (ensemble) per packet on this
+  CPU; still not suitable for live streaming.
 
 - CHECKPOINT: final checkpoint reached; STOP for user confirmation.
 - End-to-end on real val (`runs/phase4/end_to_end_val.json`): 10/11 packets with

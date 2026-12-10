@@ -9,17 +9,16 @@ products:
     expected_strand_count: 4
     expected_component_count: 10
     expected_layout: "5x2"          # null / omit to skip the layout check
-    uncertain_threshold: 0.70      # selected from out-of-fold CV only
+    uncertain_threshold: 0.70      # selected on the SAME OOF data used for evaluation -> optimistic
     detector_config: configs/detector_infer.yaml
     classifier_variant: enh
-    # Deployed v2 classifier: 5 held-out fold models exported to ONNX.
-    # INT8 is the default: on OOF crops it did NOT change FAR / recall / FRR
-    # versus fp32 (argmax agreement 0.9946), and is faster. Swap to *_fp32.onnx,
-    # the 5 .pt checkpoints, or [runs/phase4/enh_final/model.pt] for comparison;
-    # all formats are supported by src/pipeline.py.
+    # Fastest option with identical OOF FAR/recall: 5 torch fold checkpoints
+    # (455 ms for 10 crops, vs 3473 ms ONNX fp32 ens and 2763 ms ONNX INT8 ens
+    # when benchmarked in isolation). ONNX variants and the old single model are
+    # still supported by src/pipeline.py for comparison.
     classifier_checkpoints:
-      - runs/phase4/det_final/ensemble/fold0_int8.onnx
-      - runs/phase4/det_final/ensemble/fold1_int8.onnx
-      - runs/phase4/det_final/ensemble/fold2_int8.onnx
-      - runs/phase4/det_final/ensemble/fold3_int8.onnx
-      - runs/phase4/det_final/ensemble/fold4_int8.onnx
+      - runs/phase4/enh_v2_val0/model.pt
+      - runs/phase4/enh_v2_val1/model.pt
+      - runs/phase4/enh_v2_val2/model.pt
+      - runs/phase4/enh_v2_val3/model.pt
+      - runs/phase4/enh_v2_val4/model.pt
