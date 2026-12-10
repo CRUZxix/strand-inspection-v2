@@ -381,6 +381,28 @@ Timing: v2 auto 1.58–1.93 s, v2 rot0 1.36–1.43 s, v1 0.35–0.36 s per photo
 Four photos prove very little; no accuracy percentages reported; no settings
 changed as a result. This is separate from the earlier optimistic augmented
 rotate_90 stress test.
+### Orientation diagnosis + ship decision (user-directed, no weight/margin tuning)
+- Confusion matrix (true inverse rotation rows 0/90/180/270, chosen columns),
+  44 val cases: 0→[20,0,24,0]; 90→[0,24,0,20]; 180→[16,0,28,0]; 270→[0,24,0,20].
+- **Stage 1 (axis {0,180} vs {90,270}) accuracy 100% (176/176).**
+  Stage 2 (0 vs 180) 52.27% (92/176). Margins: correct median 0.0084, wrong
+  median 0.0008. The earlier 52% was caused by a clear bug: stage 2 used
+  `_classify_variants`, which adds an internal 180° variant, so a photo and its
+  180° rotation scored identically. Fixed to score the as-is crop; one val
+  re-run in progress (no weight/margin search).
+- Ship decision: `auto_orient: false` in configs/products.yaml (experimental).
+  EXIF handles normal phone photos; manual `--rotate` / app buttons remain.
+  Added non-rotating checks: `sideways_check` → REVIEW "photo appears sideways:
+  use rotate" (uses 100%-accurate axis signal); `upside_down_check` → REVIEW
+  "photo may be upside-down" (crop 180-flip top-1 margin, threshold calibrated
+  once on val, reported). Auto-orient code path kept, documented as experimental.
+- Safety evidence (`runs/val_eval/rotation_safety.json`, 11 val photos x 4 editor
+  rotations, auto off, strict, ensemble): 44 runs, 36 defective rotations, 8 good.
+  **Defective packets PASS: 0/36, 95% CI (0.0000, 0.0974).** Good packets PASS
+  0/8, REVIEW 7/8. Sideways photos were caught by the sideways/geometry checks;
+  180° photos were caught by the upside-down check. No defective packet passed
+  in any rotated val photo -> v2 may become the app/script default.
+
 ## Finalisation (branch finalise/v2, test closed)
 
 ### Parts A/B progress
@@ -437,6 +459,17 @@ rotate_90 stress test.
 - Rebuild `data_build/crops/` and `data_build/processed/{enh,cs3}` from the
   corrected bboxes only AFTER the user confirms which corrections to apply.
   `data_build/splits.json` and `data_build/dataset.csv` stay untouched.
+
+## Next steps (final list)
+1. Capture a proper session with `packet_capture_v2`: new layouts, MANY good
+   packets, and defect-rich arrangements for counts 1–3. Needed before any
+   accuracy claim outside 5x2.
+2. Real-phone / real-video test of the live PWA and `src/live.py` (never done).
+3. Flip-augmentation retraining experiment (fold 0 first) to fix 0-vs-180
+   sensitivity (0.991 → 0.596 on val) — only after user approval.
+4. If auto-orientation is ever re-enabled, re-calibrate stage 2 on new val data
+   after fixing the variant bug; current measured accuracy must be reported
+   alongside the code.
 
 ## Key constraints / reminders
 - Keep `src/localize.py`, `03_train.py`, `04_predict.py`, `app_local.py`, `server/`,

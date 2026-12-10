@@ -108,6 +108,10 @@ and a retrained classifier; changing layout/count alone does not.
 
 - Validated on **real 5×2 packets only** (horizontal belts, 4 strands = GOOD).
   Other real layouts/counts are engineered for but not validated.
+- Auto-orientation is experimental and OFF by default (measured full-choice
+  accuracy 52% on val before a stage-2 bug fix; re-run pending). EXIF and manual
+  rotation handle normal use; sideways/upside-down photos are flagged REVIEW.
+  Safety on val: 0/36 rotated defective packets PASS (CI 0–0.0974).
 - Defect classes are sparse after the label audit: count 1 = 8 crops, count 2 = 30,
   count 3 = 45; class 0 has no genuine examples and is excluded from training.
 - FAR confidence intervals are wide (test ensemble 1/27, 95% CI 0.0009–0.1897);
