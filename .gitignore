@@ -47,4 +47,5 @@ data_build/label_audit/
 *.onnx
 !runs/phase4/enh_final/model_fp32.onnx
 !runs/phase4/enh_final/model_int8.onnx
+dist/
 certs/

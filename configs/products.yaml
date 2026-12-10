@@ -5,13 +5,17 @@
 #   [runs/phase4/enh_final/model.pt]
 # to run the OLD classifier behind the v2 detector/layout path.
 products:
-  default:
+  default:                          # strict mode (known 5x2 packet format)
+    mode: strict
     expected_strand_count: 4
     expected_component_count: 10
     expected_layout: "5x2"          # null / omit to skip the layout check
     uncertain_threshold: 0.70      # selected on the SAME OOF data used for evaluation -> optimistic
-    auto_orient: true              # try 0/90/180/270 degrees and pick the best detector score
+    auto_orient: false             # EXPERIMENTAL: 0-vs-180 unreliable on val (52%); off by default
     orientation_ambiguous_margin: 0.02  # REVIEW if top two orientation scores are this close
+    sideways_check: true           # REVIEW "photo appears sideways: use rotate" (axis stage 1, 100% val)
+    upside_down_check: true        # REVIEW "photo may be upside-down" (crop 180 flip score)
+    upside_down_margin: 0.05       # calibrated once on val (reported, not tuned on regression photos)
     flip_average: false            # optional TTA over 180° flips; see docs/PROGRESS.md for the trade-off
     detector_config: configs/detector_infer.yaml
     classifier_variant: enh
@@ -19,6 +23,26 @@ products:
     # (455 ms for 10 crops, vs 3473 ms ONNX fp32 ens and 2763 ms ONNX INT8 ens
     # when benchmarked in isolation). ONNX variants and the old single model are
     # still supported by src/pipeline.py for comparison.
+    classifier_checkpoints:
+      - runs/phase4/enh_v2_val0/model.pt
+      - runs/phase4/enh_v2_val1/model.pt
+      - runs/phase4/enh_v2_val2/model.pt
+      - runs/phase4/enh_v2_val3/model.pt
+      - runs/phase4/enh_v2_val4/model.pt
+
+  flexible:                         # unknown layouts/counts: judge found components only
+    mode: flexible
+    expected_strand_count: 4
+    expected_component_count: null
+    expected_layout: null
+    min_components: 1
+    uncertain_threshold: 0.70
+    auto_orient: false
+    orientation_ambiguous_margin: 0.02
+    sideways_check: true
+    upside_down_check: true
+    upside_down_margin: 0.05
+    detector_config: configs/detector_infer.yaml
     classifier_checkpoints:
       - runs/phase4/enh_v2_val0/model.pt
       - runs/phase4/enh_v2_val1/model.pt

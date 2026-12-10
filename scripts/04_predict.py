@@ -30,6 +30,8 @@ def main():
     ap.add_argument("--pipeline", choices=["v1", "v2"], default="v1",
                     help="v1 (default): fixed 5x2 grid + old classifier; v2: detector + layout + v2 classifier")
     ap.add_argument("--product", default="default", help="product config name for --pipeline v2")
+    ap.add_argument("--mode", choices=["strict", "flexible"], default=None,
+                    help="v2 product mode; overrides the product config's mode")
     ap.add_argument("--rotate", type=int, choices=[0, 90, 180, 270], default=0,
                     help="counter-clockwise degrees to rotate the loaded photo before inspection")
     a = ap.parse_args()
@@ -39,10 +41,14 @@ def main():
         im = load_image(a.image)
         if a.rotate:
             im = im.rotate(a.rotate, expand=True)
-        product = None
+        from src.pipeline import load_product
+        product = load_product(a.product)
         if a.rotate:
-            from src.pipeline import load_product
-            product = dict(load_product(a.product), auto_orient=False)
+            product = dict(product, auto_orient=False)
+        if a.mode:
+            product = dict(product, mode=a.mode)
+            if a.mode == "flexible":
+                product = dict(product, expected_component_count=None, expected_layout=None)
         result = inspect_packet_v2(im, product=product, product_name=a.product)
         print(f"rotation={a.rotate} chosen={result.get('rotation_deg', 0)} "
               f"layout={result['layout']} detected={result['detected_count']} "

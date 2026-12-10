@@ -36,6 +36,10 @@ with st.sidebar:
     pipeline = st.radio("Pipeline", ["v1 (legacy 5x2)", "v2 (detector + layout)"], index=0,
                         help="v1 is the default; v2 uses the YOLO detector and inferred grid")
     st.caption(f"Model: {type(nets).__name__} (single batched pass)")
+    mode = "strict"
+    if pipeline.startswith("v2"):
+        mode = st.selectbox("Product mode", ["strict", "flexible"], index=0,
+                            help="strict checks expected count/layout; flexible judges found components")
     if pipeline.startswith("v1"):
         conf = st.slider("UNCERTAIN below confidence", 0.3, 0.95, 0.6, 0.05,
                          help="Placeholder threshold, not yet tuned.")
@@ -71,7 +75,7 @@ for f in files or []:
     st.caption(f"Loaded {image.width}×{image.height}, rotation {angle}° (EXIF applied once)")
     st.image(image, use_container_width=True)
     if pipeline.startswith("v2"):
-        product = load_product("default")
+        product = load_product("default" if mode == "strict" else "flexible")
         if angle:  # manual rotation wins over automatic orientation
             product = dict(product, auto_orient=False)
         with st.spinner(f"Inspecting {f.name} (v2)..."):

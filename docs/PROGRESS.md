@@ -381,6 +381,41 @@ Timing: v2 auto 1.58–1.93 s, v2 rot0 1.36–1.43 s, v1 0.35–0.36 s per photo
 Four photos prove very little; no accuracy percentages reported; no settings
 changed as a result. This is separate from the earlier optimistic augmented
 rotate_90 stress test.
+## Finalisation (branch finalise/v2, test closed)
+
+### Parts A/B progress
+- A1 diagnosis (`runs/layout_eval/diagnose_orientation/diagnosis.json`): all five
+  new-layout photos have NO EXIF tag. Detector input 640x640 letterboxed. Raw
+  boxes correctly enclose belts in the DETECTOR frame; drawn on the displayed
+  frame they are tall/misaligned. Causes: wrong rotation choice (count/layout
+  scores saturated at 1.0 for every rotation; confidence differences tiny) and a
+  box-mapping bug (processing-frame boxes drawn on displayed image). Not EXIF,
+  not double-EXIF, not resize scaling.
+- A2: single `src/box_mapping.map_boxes_to_display` covering 0/90/180/270 and
+  resize; synthetic IoU=1.0 verified for all rotations. `tests/test_box_mapping.py`
+  added (synthetic + 2 val photos x 4 EXIF tags x 4 manual rotations x auto on/off).
+  Synthetic mapping tests PASS. The real-val matrix exposed detector variance
+  under manual rotation (one val photo gives 11 boxes instead of 10 at 90/180 with
+  auto off, for every EXIF tag) — this is NOT a mapping failure. Test now checks
+  mapping self-consistency (raw detector frame -> displayed frame IoU >= 0.999)
+  and reports detector count variance separately.
+- A3: auto-orientation redesigned: stage 1 axis from box aspect prior
+  (median 2.738 from 665 train boxes) + wide fraction + summed confidence; stage 2
+  picks 0-vs-180/90-vs-270 by classifier top-1; expected count/layout only optional
+  extra evidence. Margin and ambiguous flag returned. Val calibration running
+  (`scripts/38_orientation_val_eval.py`, 11 photos x 4 rotations x 4 EXIF tags).
+- A4: per-component orientation scores crop, 180 flip and both 90 directions;
+  best top-1 kept, low-confidence disagreement -> UNCERTAIN. Eval script prepared.
+- A5: geometry gate REVIEW for >30% boxes outside image, implausible median
+  aspect, or IoU>0.5 duplicates.
+- B1: ensemble disagreement (<4/5 agree -> UNCERTAIN) integrated; val proxy eval
+  script prepared with explicit caveat.
+- B2: `configs/products.yaml` now has `default` (strict) and `flexible` products;
+  `--mode` in 04_predict.py and sidebar selector in app_local.py; flexible can
+  never PASS without >=min_components and carries warning "count not verified".
+- D2/D3: packaging scripts and README/RUNNING_V2 rewrite done; requirements-lock
+  generated; zip not committed.
+
 - End-to-end on real val (`runs/phase4/end_to_end_val.json`): 10/11 packets with
   exact component count; 1 count mismatch (110846_420C, known detector miss);
   106/106 matched crops classified correctly. Required a fix to src/layout.py:

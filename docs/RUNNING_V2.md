@@ -1,7 +1,20 @@
 # Running the two-stage v2 pipeline
 
-The legacy v1 pipeline (fixed 5×2 grid + old classifier) stays the default.
-v2 is opt-in behind flags. Test data is closed — do not evaluate on it again.
+The legacy v1 pipeline (fixed 5×2 grid + old classifier) stays the default on
+the live server. v2 is opt-in behind flags for the app and script. Test data is
+closed — do not evaluate on it again.
+
+v2 uses two product modes: `strict` (expected count 10 / layout 5x2; any mismatch
+→ REVIEW) and `flexible` (both null; judge found components only, with warning
+`count not verified`). Boxes are mapped back to the displayed frame by the single
+`src/box_mapping.map_boxes_to_display`.
+
+**Auto-orientation is EXPERIMENTAL and OFF by default.** EXIF handles normal
+phone photos (`load_image` applies it once); use the manual rotation controls or
+`--rotate` for genuinely rotated images. Two non-rotating checks flag REVIEW:
+`sideways_check` → "photo appears sideways: use rotate" and `upside_down_check`
+→ "photo may be upside-down". Measured on real val: axis stage 100% (176/176),
+full auto rotation choice 52% before the stage-2 bug fix (re-run pending).
 
 ## Single-photo inspection
 
@@ -12,6 +25,8 @@ python scripts/04_predict.py "path\to\photo.jpg"
 # v2: YOLO detector -> inferred grid -> v2 classifier
 python scripts/04_predict.py "path\to\photo.jpg" --pipeline v2
 python scripts/04_predict.py "path\to\photo.jpg" --pipeline v2 --product default --open
+python scripts/04_predict.py "path\to\photo.jpg" --pipeline v2 --mode strict
+python scripts/04_predict.py "path\to\photo.jpg" --pipeline v2 --product flexible --mode flexible
 python scripts/04_predict.py "path\to\photo.jpg" --pipeline v2 --rotate 90   # CCW degrees
 ```
 
@@ -24,7 +39,8 @@ inferred `(row, col)`, predicted count and per-component status.
 python -m streamlit run app_local.py
 ```
 
-In the sidebar choose **Pipeline: v1 (legacy 5x2)** or **v2 (detector + layout)**.
+In the sidebar choose **Pipeline: v1 (legacy 5x2)** or **v2 (detector + layout)**,
+and for v2 the **Product mode: strict / flexible** selector (default strict).
 v1 is selected by default; v2 uses `inspect_packet_v2()` and renders the inferred
 grid instead of the fixed 5×2 matrix. For the selected file, buttons
 **↶ 90 left / 90 right ↷ / 180 / Reset** rotate the photo before detection,
@@ -70,8 +86,10 @@ Without the flag the server behaves exactly as before (v1).
 | `expected_component_count` | expected boxes; mismatch forces REVIEW (10; `null` disables) |
 | `expected_layout` | inferred layout string; mismatch forces REVIEW (`"5x2"`; `null` disables) |
 | `uncertain_threshold` | max-softmax cutoff for UNCERTAIN (0.70 — **optimistic**, chosen on the same OOF data used to evaluate it) |
-| `auto_orient` | try 0/90/180/270° on a downscaled copy and pick the best detector score (default true) |
+| `auto_orient` | experimental 0/90/180/270 search; **false by default** (0-vs-180 unreliable on val) |
 | `orientation_ambiguous_margin` | REVIEW if the top two orientation scores are within this margin (0.02) |
+| `sideways_check` | REVIEW "photo appears sideways: use rotate" when most boxes are tall (default true) |
+| `upside_down_check` / `upside_down_margin` | REVIEW "photo may be upside-down" if 180-flipped crops score higher by this margin (0.05) |
 | `flip_average` | optional TTA over 180° flips (default false; see limitations) |
 | `detector_config` | path to the detector config above |
 | `classifier_checkpoints` | list of `.pt` or `.onnx` checkpoints; mean softmax ensemble |
@@ -102,6 +120,23 @@ A genuinely new *component type* (not just a new layout/count) needs new labelle
 crops and a retrained classifier — the model does not recognise new part types.
 To compare with the old classifier, set `classifier_checkpoints` to
 `[runs/phase4/enh_final/model.pt]`.
+
+## Models on a fresh clone
+
+Weights are git-ignored. On the trained machine:
+
+```powershell
+python scripts/package_models.py     # -> dist/strand_v2_models.zip (not committed)
+```
+
+On a fresh clone:
+
+```powershell
+python scripts/fetch_models.py dist/strand_v2_models.zip     # or a URL
+python scripts/fetch_models.py dist/strand_v2_models.zip --force
+```
+
+Every file is SHA256-verified against `manifest.json` before installation.
 
 ## Known limitations and what is unverified
 
