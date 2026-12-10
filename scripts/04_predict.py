@@ -15,6 +15,7 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.image_io import load_image  # noqa: E402
 from src.infer import (TorchClassifier, inspect_packet, load_classifier, load_models,  # noqa: E402
                        render)
 
@@ -29,13 +30,22 @@ def main():
     ap.add_argument("--pipeline", choices=["v1", "v2"], default="v1",
                     help="v1 (default): fixed 5x2 grid + old classifier; v2: detector + layout + v2 classifier")
     ap.add_argument("--product", default="default", help="product config name for --pipeline v2")
+    ap.add_argument("--rotate", type=int, choices=[0, 90, 180, 270], default=0,
+                    help="counter-clockwise degrees to rotate the loaded photo before inspection")
     a = ap.parse_args()
 
     if a.pipeline == "v2":
         from src.pipeline import inspect_packet_v2, render_v2
-        im = Image.open(a.image)
-        result = inspect_packet_v2(im, product_name=a.product)
-        print(f"layout={result['layout']} detected={result['detected_count']} "
+        im = load_image(a.image)
+        if a.rotate:
+            im = im.rotate(a.rotate, expand=True)
+        product = None
+        if a.rotate:
+            from src.pipeline import load_product
+            product = dict(load_product(a.product), auto_orient=False)
+        result = inspect_packet_v2(im, product=product, product_name=a.product)
+        print(f"rotation={a.rotate} chosen={result.get('rotation_deg', 0)} "
+              f"layout={result['layout']} detected={result['detected_count']} "
               f"verdict={result['packet_verdict']} reasons={result['reasons']}")
         d = Path(a.out); d.mkdir(parents=True, exist_ok=True)
         fp = d / f"{Path(a.image).stem}_result_v2.png"
@@ -49,7 +59,10 @@ def main():
         clf = TorchClassifier(load_models(a.models))          # explicit .pt model(s): ensemble if >1
     else:
         clf = load_classifier(a.models[0] if a.models else None)  # .onnx, or final model, or legacy folds
-    out = inspect_packet(Image.open(a.image), clf, a.conf)
+    photo = load_image(a.image)
+    if a.rotate:
+        photo = photo.rotate(a.rotate, expand=True)
+    out = inspect_packet(photo, clf, a.conf)
     print("timing (ms):", out["timing_ms"])
     print("yellow background detected: table-rejecting mask" if out["table_mode"] else "standard localisation")
 

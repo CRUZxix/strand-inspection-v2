@@ -9,10 +9,11 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 from torchvision import models
 
 from src.dataset import GOOD_CLASS, NUM_CLASSES, make_transform
+from src.image_io import load_image
 from src.localize import (box_to_pixels, crop_fixed_aspect, grid_components,
                           solid_background_present)
 from src.preprocess import enhance_rgb
@@ -102,7 +103,7 @@ def inspect_packet(image, nets, conf_thr=0.6):
     (legacy). Returns dict(results, crops, passed, table_mode, image, timing_ms)."""
     clf = nets if hasattr(nets, "probs") else TorchClassifier(nets)
     t0 = time.perf_counter()
-    img = ImageOps.exif_transpose(image).convert("RGB")
+    img = load_image(image)
     table = solid_background_present(img)   # yellow table behind packet -> mask it out
     comps, _ = grid_components(img, 2, 5, 0.72, split="mid", col_overlap=0.08, reject_solid=table)
     pxs = [box_to_pixels(c["bbox"], img.width, img.height) for c in comps]

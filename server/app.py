@@ -32,6 +32,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
+from src.image_io import load_image
 from src.infer import inspect_packet, load_classifier
 from src.live import Inspector
 
@@ -66,7 +67,7 @@ def decode(data):
             raise ValueError("frame too short")
         seq = struct.unpack(">I", data[:4])[0]; data = data[4:]
     try:
-        img = Image.open(io.BytesIO(data)); img.load()
+        img = load_image(bytes(data)); img.load()
     except Exception as e:
         raise ValueError(f"undecodable image: {e}")
     return seq, img

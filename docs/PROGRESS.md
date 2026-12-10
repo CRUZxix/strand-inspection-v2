@@ -322,6 +322,46 @@ packet would go to REVIEW, not PASS.
   CPU; still not suitable for live streaming.
 
 - CHECKPOINT: final checkpoint reached; STOP for user confirmation.
+
+## Orientation / EXIF fix (branch fix/orientation, val + OOF only, test closed)
+
+- DIAGNOSIS: `images/PKT_20261027_105800_2CCD.jpg` is 4032×3024 with EXIF
+  orientation tag **6**. Raw pixels show the belts vertical; `ImageOps.exif_transpose`
+  produces 3024×4032 with belts horizontal, matching training. **EXIF was the
+  cause** — the v2 entry points were loading raw pixels. Test packet 2CCD was used
+  ONLY to confirm the fix visually (`runs/predictions/..._result_v2.png`: 5x2,
+  10 aligned boxes); no metrics from it were used for tuning or reporting.
+- ONE shared loader `src/image_io.py load_image(path|bytes|PIL)` applies
+  `ImageOps.exif_transpose` once and returns RGB; it is idempotent. Wired into
+  `app_local.py`, `scripts/04_predict.py`, `src/pipeline.py`, `src/infer.py` and
+  `server/app.py` decode() (so cv2 never sees the original EXIF tag).
+  `tests/test_exif.py` covers orientations 1/3/6/8 + idempotence; 20/20 tests pass.
+- Manual rotation: app_local sidebar buttons (90 left/right, 180, reset) are
+  remembered per file and applied before detection, cropping, display and
+  rendering; `04_predict.py --rotate {0,90,180,270}`. Manual rotation disables
+  auto_orient. Sidebar note now shows v1 limitation text only for v1; v2 shows a
+  detector/layout/rotation note.
+- `src/pipeline.py auto_orient` (default true, config `auto_orient` and
+  `orientation_ambiguous_margin=0.02`): scores 0/90/180/270 by summed detector
+  confidence (0.5), count closeness (0.3), layout agreement (0.2), tie-break 0°.
+  Reports `rotation_deg` and all scores; adds REVIEW reason "orientation ambiguous"
+  when top two are within the margin.
+- Crop canonicalisation: tall crops rotate 90 CCW (`canonicalise_crop`, unit test).
+- Real VAL crop-rotation study (`crop_rotation_eval.json`, fold-0 model, 109 crops):
+  upright raw 0.9908; rot180 raw **0.5963** — the classifier IS strongly 180-flip
+  sensitive. Flip-averaging restores rot180 to 0.9633 but lowers upright to 0.9633.
+  Canonicalisation fixes rot270 -> 0.9908 but hurts rot90 -> 0.5963 (fixed 90 CCW
+  is the wrong direction for one sign). PROPOSAL (needs user approval, no retrain
+  done): add random 0/90/180/270 flips to classifier training augmentation.
+  Optional config `flip_average` (default false) applies TTA over 180° flips.
+- Real rotated-photo check (`rotated_photos_val.json`): 5 real VAL photos rotated
+  90/180/270 with PIL. In all 20 cases the chosen rotation was the correct inverse,
+  detected count 10, layout 5x2, and verdict matched the upright version. 16/20
+  carried "orientation ambiguous" because the top-two score gap was 0.0012-0.0031.
+  The earlier v1 `rotate_90` stress result (recall 0.946) was AUGMENTED TEST data
+  generated with training code and was OPTIMISTIC; this editor-style val check is
+  the honest evidence.
+- Known limits unchanged: real new layouts unverified; live PWA/phone/video untested.
 - End-to-end on real val (`runs/phase4/end_to_end_val.json`): 10/11 packets with
   exact component count; 1 count mismatch (110846_420C, known detector miss);
   106/106 matched crops classified correctly. Required a fix to src/layout.py:

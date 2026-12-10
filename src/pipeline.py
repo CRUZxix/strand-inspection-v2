@@ -7,8 +7,9 @@ NOT used here; it remains available as the v1 fallback in src/infer.py.
 A missed detection can never look like a pass: a component-count or layout
 mismatch, or any UNCERTAIN component, forces REVIEW. Any DEFECT forces FAIL.
 """
+from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -18,6 +19,7 @@ from torchvision import models
 from ultralytics import YOLO
 
 from src.dataset import NUM_CLASSES, make_transform
+from src.image_io import load_image
 from src.layout import assign_grid
 from src.preprocess import make_variants
 
@@ -83,6 +85,71 @@ def _crop_image(image: Image.Image, box: Sequence[float]) -> Image.Image:
     return image.crop((x1, y1, x2, y2))
 
 
+def canonicalise_crop(crop: Image.Image) -> Image.Image:
+    """Rotate a tall crop 90° CCW so the component's long side is horizontal.
+
+    Training crops show components at roughly 2:1 (wider than tall). A crop whose
+    height exceeds its width was cut from a sideways photo/component.
+    """
+    return crop.rotate(90, expand=True) if crop.height > crop.width else crop
+
+
+@lru_cache(maxsize=4)
+def _get_detector(weights: str):
+    """Load the YOLO detector once per weights path."""
+    return YOLO(weights)
+
+
+def _downscale(image: Image.Image, max_side: int = 1280) -> Image.Image:
+    """Downscale once for fast orientation search / detection."""
+    s = min(1.0, max_side / max(image.size))
+    return image.resize((int(image.width * s), int(image.height * s)), Image.Resampling.BILINEAR) \
+        if s < 1.0 else image
+
+
+def _detect(det, image: Image.Image, cfg: Dict) -> Tuple[List[Tuple[float, float, float, float]], List[float]]:
+    """Run the detector on one image; return xyxy boxes and confidences."""
+    res = det.predict(image, imgsz=int(cfg["imgsz"]), conf=float(cfg["conf"]),
+                      iou=float(cfg["nms_iou"]),
+                      agnostic_nms=bool(cfg.get("agnostic_nms", False)), verbose=False)[0]
+    if not len(res.boxes):
+        return [], []
+    return ([tuple(map(float, b)) for b in res.boxes.xyxy.cpu().tolist()],
+            [float(c) for c in res.boxes.conf.cpu().tolist()])
+
+
+def _orientation_scores(boxes, confs, grid, expected_count, expected_layout) -> Dict[str, float]:
+    """Score one candidate rotation: confidence, count closeness, layout agreement."""
+    n_expected = max(int(expected_count), 1) if expected_count is not None else 0
+    conf_score = min(1.0, sum(confs) / n_expected) if n_expected else 1.0
+    count_score = (1.0 - abs(len(boxes) - n_expected) / n_expected) if n_expected else 1.0
+    count_score = max(0.0, count_score)
+    layout_score = 1.0 if (not expected_layout or grid["layout"] == str(expected_layout)) else 0.0
+    return {
+        "conf": round(conf_score, 4), "count": round(count_score, 4),
+        "layout": round(layout_score, 4),
+        "total": round(0.5 * conf_score + 0.3 * count_score + 0.2 * layout_score, 4),
+    }
+
+
+def _auto_orient(image: Image.Image, det, cfg: Dict, p: Dict
+                 ) -> Tuple[Image.Image, int, List[Dict], bool]:
+    """Pick the rotation (0/90/180/270 CCW) with the best detector-based score."""
+    small = _downscale(image)
+    out = []
+    for deg in (0, 90, 180, 270):
+        rotated = small.rotate(deg, expand=True) if deg else small
+        boxes, confs = _detect(det, rotated, cfg)
+        scores = _orientation_scores(boxes, confs, assign_grid(boxes),
+                                     p.get("expected_component_count"), p.get("expected_layout"))
+        out.append({"rotation_deg": deg, **scores})
+    best = min(out, key=lambda r: (-r["total"], (0, 90, 180, 270).index(r["rotation_deg"])))
+    second = sorted(out, key=lambda r: (-r["total"], (0, 90, 180, 270).index(r["rotation_deg"])))[1]
+    ambiguous = (best["total"] - second["total"]) < float(p.get("orientation_ambiguous_margin", 0.02))
+    deg = int(best["rotation_deg"])
+    return (image.rotate(deg, expand=True) if deg else image), deg, out, ambiguous
+
+
 def inspect_packet_v2(
     image: Image.Image,
     product: Optional[Dict] = None,
@@ -96,16 +163,12 @@ def inspect_packet_v2(
     """
     p = dict(product or load_product(product_name))
     det_cfg = yaml.safe_load((ROOT / p.get("detector_config", "configs/detector_infer.yaml")).read_text())
-    det = YOLO(str(ROOT / det_cfg["weights"]))
-    img = image.convert("RGB")
-    res = det.predict(img, imgsz=int(det_cfg["imgsz"]), conf=float(det_cfg["conf"]),
-                      iou=float(det_cfg["nms_iou"]),
-                      agnostic_nms=bool(det_cfg.get("agnostic_nms", False)), verbose=False)[0]
-    if len(res.boxes):
-        boxes = [tuple(map(float, b)) for b in res.boxes.xyxy.cpu().tolist()]
-        confs = [float(c) for c in res.boxes.conf.cpu().tolist()]
-    else:
-        boxes, confs = [], []
+    det = _get_detector(str(ROOT / det_cfg["weights"]))
+    img = load_image(image)  # idempotent: no double EXIF transpose
+    rotation_deg, orientation_scores, ambiguous = 0, [], False
+    if bool(p.get("auto_orient", True)):
+        img, rotation_deg, orientation_scores, ambiguous = _auto_orient(img, det, det_cfg, p)
+    boxes, confs = _detect(det, img, det_cfg)
     grid = assign_grid(boxes)
     assignments = grid["assignments"]
 
@@ -116,9 +179,17 @@ def inspect_packet_v2(
 
     comps: List[Dict] = []
     if assignments:
-        xs = torch.stack([TF(Image.fromarray(make_variants(_crop_image(img, a["bbox"]))["enh"]))
-                          for a in assignments])
+        def crop_tensor(a):
+            c = canonicalise_crop(_crop_image(img, a["bbox"]))
+            return TF(Image.fromarray(make_variants(c)["enh"]))
+
+        xs = torch.stack([crop_tensor(a) for a in assignments])
         probs = np.stack([n.probs(xs) for n in nets]).mean(0)
+        if bool(p.get("flip_average", False)):
+            xs_flip = torch.stack([TF(Image.fromarray(make_variants(
+                _crop_image(img, a["bbox"]).rotate(180, expand=True))["enh"])) for a in assignments])
+            probs_flip = np.stack([n.probs(xs_flip) for n in nets]).mean(0)
+            probs = (probs + probs_flip) / 2.0
         preds = probs.argmax(1)
         maxprob = probs.max(1)
         margin = np.sort(probs, 1)[:, -1] - np.sort(probs, 1)[:, -2]
@@ -146,6 +217,8 @@ def inspect_packet_v2(
     expected_layout = p.get("expected_layout")
     if expected_layout and grid["layout"] != str(expected_layout):
         reasons.append(f"layout_mismatch: inferred {grid['layout']} != expected {expected_layout}")
+    if ambiguous:
+        reasons.append("orientation ambiguous")
     statuses = {c["status"] for c in comps}
     if "DEFECT" in statuses:
         verdict = "FAIL"
@@ -158,6 +231,8 @@ def inspect_packet_v2(
     return {
         "packet_verdict": verdict, "reasons": reasons,
         "components": comps, "layout": grid["layout"], "angle_deg": grid["angle_deg"],
+        "rotation_deg": rotation_deg, "orientation_scores": orientation_scores,
+        "orientation_ambiguous": ambiguous,
         "detected_count": len(boxes), "expected": {
             "strand_count": expected, "component_count": expected_count,
             "layout": expected_layout, "uncertain_threshold": thr,

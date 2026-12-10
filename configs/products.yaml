@@ -10,6 +10,9 @@ products:
     expected_component_count: 10
     expected_layout: "5x2"          # null / omit to skip the layout check
     uncertain_threshold: 0.70      # selected on the SAME OOF data used for evaluation -> optimistic
+    auto_orient: true              # try 0/90/180/270 degrees and pick the best detector score
+    orientation_ambiguous_margin: 0.02  # REVIEW if top two orientation scores are this close
+    flip_average: false            # optional TTA over 180° flips; see docs/PROGRESS.md for the trade-off
     detector_config: configs/detector_infer.yaml
     classifier_variant: enh
     # Fastest option with identical OOF FAR/recall: 5 torch fold checkpoints
